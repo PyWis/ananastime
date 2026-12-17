@@ -3,6 +3,9 @@ name: Compila e pubblica APK
 on:
   push:
     branches: [main]
+  # Sulle pull request: solo test e compilazione, nessuna pubblicazione
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -47,6 +50,7 @@ jobs:
           path: Ananas.apk
 
       - name: Pubblica la versione
+        if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.${{ github.run_number }}
