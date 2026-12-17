@@ -28,7 +28,8 @@ class MainActivity : Activity() {
     private lateinit var stats: TextView
     private lateinit var buttons: LinearLayout
     private lateinit var setupBox: LinearLayout
-    private lateinit var accBtn: View
+    private lateinit var usageBtn: View
+    private lateinit var overlayBtn: View
     private lateinit var appsBtn: TextView
     private var lastKey = ""
 
@@ -92,12 +93,14 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 24) }
         }
-        accBtn = Ui.button(c, "1. Attiva il blocco (Accessibilità)", true) { openAccessibility() }
+        usageBtn = Ui.button(c, "1. Consenti \"Accesso ai dati di utilizzo\"", true) { openUsage() }
+        overlayBtn = Ui.button(c, "2. Consenti \"Mostra sopra altre app\"", true) { openOverlay() }
         val appsButton = Ui.button(c, "Scegli le app da bloccare", false) {
             startActivity(Intent(c, AppPickerActivity::class.java))
         }
         appsBtn = appsButton
-        setupBox.addView(accBtn)
+        setupBox.addView(usageBtn)
+        setupBox.addView(overlayBtn)
         setupBox.addView(appsButton)
         setupBox.addView(Ui.button(c, "Azzera tutto", false) { confirmReset() })
         root.addView(setupBox)
@@ -153,8 +156,8 @@ class MainActivity : Activity() {
                 if (s.n > Engine.GOAL) "  +${s.n - Engine.GOAL}" else ""
         stats.text = "Oggi: ${s.tot} ananas · ${s.bon} bonus · ${s.big} sblocchi lunghi"
 
-        val accOn = BlockerService.isEnabled(this)
-        accBtn.visibility = if (accOn) View.GONE else View.VISIBLE
+        usageBtn.visibility = if (Perms.hasUsage(this)) View.GONE else View.VISIBLE
+        overlayBtn.visibility = if (Perms.hasOverlay(this)) View.GONE else View.VISIBLE
         val n = Engine.blockedApps(this).size
         appsBtn.text = if (n == 0) "Scegli le app da bloccare" else "App da bloccare: $n"
 
@@ -174,8 +177,8 @@ class MainActivity : Activity() {
                     showBanner("Prima scegli quali app bloccare")
                     return@button
                 }
-                if (!BlockerService.isEnabled(c)) {
-                    showBanner("Prima attiva il blocco nelle impostazioni di Accessibilità")
+                if (!Perms.ready(c)) {
+                    showBanner("Prima concedi i due permessi qui sotto (1 e 2)")
                     return@button
                 }
                 Engine.startBlock(c)
@@ -213,22 +216,35 @@ class MainActivity : Activity() {
         banner.visibility = View.VISIBLE
     }
 
-    private fun openAccessibility() {
+    private fun openUsage() {
         AlertDialog.Builder(this)
-            .setTitle("Attiva il blocco")
+            .setTitle("Accesso ai dati di utilizzo")
             .setMessage(
-                "Nella schermata che si apre tocca \"Ananas – blocco app\" e attivalo.\n\n" +
-                "Se l'interruttore è grigio (\"Impostazione con limitazioni\"): vai in Info app di Ananas, " +
-                "tocca i tre puntini in alto a destra, scegli \"Consenti impostazioni con limitazioni\" e riprova."
+                "Serve ad Ananas per sapere quale app hai aperto, così può bloccare quelle della tua lista.\n\n" +
+                "Nella schermata che si apre cerca \"Ananas\" e attiva l'interruttore, poi torna qui."
             )
-            .setPositiveButton("Apri Accessibilità") { _, _ ->
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            .setPositiveButton("Apri impostazioni") { _, _ ->
+                try {
+                    startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")))
+                } catch (e: Exception) {
+                    startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+                }
             }
-            .setNeutralButton("Info app") { _, _ ->
-                startActivity(
-                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
-                )
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    private fun openOverlay() {
+        AlertDialog.Builder(this)
+            .setTitle("Mostra sopra altre app")
+            .setMessage(
+                "Serve ad Ananas per coprire un'app bloccata con la schermata \"App bloccata\".\n\n" +
+                "Nella schermata che si apre attiva l'interruttore, poi torna qui."
+            )
+            .setPositiveButton("Apri impostazioni") { _, _ ->
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             }
+            .setNegativeButton("Annulla", null)
             .show()
     }
 

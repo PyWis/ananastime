@@ -1,6 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Ananas</string>
-    <string name="acc_label">Ananas – blocco app</string>
-    <string name="acc_desc">Ananas usa l\'accessibilità solo per sapere quale app è in primo piano e chiudere le app che hai scelto di bloccare durante i blocchi di concentrazione. Non legge il contenuto dello schermo e non invia dati.</string>
 </resources>

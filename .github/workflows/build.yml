@@ -1,8 +1,12 @@
-name: Compila APK
+name: Compila e pubblica APK
 
 on:
   push:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -16,9 +20,37 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.7"
+
+      - name: Prepara la chiave di firma (se presente)
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/ananas.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/ananas.jks" >> "$GITHUB_ENV"
+          else
+            echo "Nessuna chiave: l'APK sarà firmato con una chiave temporanea"
+          fi
+
       - name: Compila
-        run: gradle assembleDebug --no-daemon
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk Ananas.apk
+
       - uses: actions/upload-artifact@v4
         with:
           name: Ananas-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: Ananas.apk
+
+      - name: Pubblica la versione
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Ananas 1.${{ github.run_number }}
+          make_latest: true
+          files: Ananas.apk
+          body: |
+            Scarica **Ananas.apk** qui sotto, aprilo sul telefono Android e installalo.
+            Link sempre aggiornato: https://github.com/${{ github.repository }}/releases/latest/download/Ananas.apk

@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 
 /**
  * Tiene il timer vivo in background: notifica fissa con il conto alla rovescia
@@ -32,12 +33,35 @@ class TimerService : Service() {
                 c.stopSelf()
                 return
             }
+            checkForeground(s)
             val key = "${s.phase}|${s.t0}|${s.n}"
             if (key != lastKey) {
                 lastKey = key
                 nm().notify(ONGOING_ID, ongoing(s))
             }
             handler.postDelayed(this, 1000)
+        }
+    }
+
+    private var watcher: ForegroundWatcher? = null
+    private var lastKick = 0L
+    private var lastKickPkg = ""
+
+    /** Se l'app aperta è nella lista e siamo in blocco, mostra la schermata "App bloccata". */
+    private fun checkForeground(s: Engine.State) {
+        if (!Engine.isBlocking(s) || !Perms.hasUsage(this)) return
+        val w = watcher ?: ForegroundWatcher(this).also { watcher = it }
+        val pkg = w.poll() ?: return
+        if (pkg == packageName || pkg !in Engine.blockedApps(this)) return
+        val t = SystemClock.elapsedRealtime()
+        if (pkg == lastKickPkg && t - lastKick < 1500) return
+        lastKick = t; lastKickPkg = pkg
+        try {
+            startActivity(
+                Intent(this, BlockedActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            )
+        } catch (_: Exception) {
         }
     }
 
