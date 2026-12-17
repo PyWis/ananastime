@@ -8,7 +8,7 @@ import android.content.Intent
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         if (intent.action == Intent.ACTION_BOOT_COMPLETED &&
-            Engine.load(c).phase != Engine.IDLE
+            Engine.load(c).phase != Phase.IDLE
         ) {
             TimerService.start(c)
         }

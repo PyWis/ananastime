@@ -16,7 +16,7 @@ class AppPickerActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = Ui.YELLOW
 
-        if (Engine.isBlocking(Engine.load(this))) {
+        if (Rules.isBlocking(Engine.load(this), System.currentTimeMillis())) {
             Toast.makeText(this, "Durante il blocco non puoi cambiare la lista", Toast.LENGTH_LONG).show()
             finish()
             return
@@ -24,13 +24,14 @@ class AppPickerActivity : Activity() {
 
         val c = this
         val pm = packageManager
+        val neverBlock = Protected.packages(c)
         @Suppress("DEPRECATION")
         val apps = pm.queryIntentActivities(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0
         )
             .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
             .distinctBy { it.first }
-            .filter { it.first != packageName }
+            .filter { it.first !in neverBlock }
             .sortedBy { it.second.lowercase() }
 
         val chosen = Engine.blockedApps(c).toMutableSet()
@@ -42,7 +43,12 @@ class AppPickerActivity : Activity() {
             setBackgroundColor(Ui.YELLOW)
         }
         root.addView(Ui.text(c, "App da bloccare", 28f, bold = true).apply { gravity = Gravity.START })
-        root.addView(Ui.text(c, "Spunta le app che vuoi bloccare durante i blocchi da 30 minuti.", 15f, Ui.DIM).apply {
+        root.addView(Ui.text(
+            c,
+            "Spunta le app che vuoi bloccare durante i blocchi da 30 minuti.\n" +
+                "Telefono, Impostazioni e schermata Home non si possono bloccare.",
+            15f, Ui.DIM
+        ).apply {
             gravity = Gravity.START
         })
 

@@ -9,6 +9,8 @@ val buildNumber = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInt()
 // Firma fissa: viene usata solo se la chiave è presente (segreti del repository GitHub)
 val keystoreFile = System.getenv("KEYSTORE_FILE")?.let { file(it) }?.takeIf { it.exists() }
 val keystorePassword = System.getenv("KEYSTORE_PASSWORD")
+// Password della chiave: se non è impostata a parte, è la stessa del keystore
+val signingKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotEmpty() } ?: keystorePassword
 
 android {
     namespace = "it.ananas.timer"
@@ -28,7 +30,7 @@ android {
                 storeFile = keystoreFile
                 storePassword = keystorePassword
                 keyAlias = "ananas"
-                keyPassword = keystorePassword
+                keyPassword = signingKeyPassword
             }
         }
     }
@@ -52,4 +54,8 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
 }

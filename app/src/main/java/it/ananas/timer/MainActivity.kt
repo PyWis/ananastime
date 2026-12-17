@@ -30,8 +30,10 @@ class MainActivity : Activity() {
     private lateinit var setupBox: LinearLayout
     private lateinit var usageBtn: View
     private lateinit var overlayBtn: View
+    private lateinit var popupBtn: View
     private lateinit var appsBtn: TextView
     private var lastKey = ""
+    private var lastMsgSeq = -1
 
     private val tick = object : Runnable {
         override fun run() {
@@ -95,19 +97,24 @@ class MainActivity : Activity() {
         }
         usageBtn = Ui.button(c, "1. Consenti \"Accesso ai dati di utilizzo\"", true) { openUsage() }
         overlayBtn = Ui.button(c, "2. Consenti \"Mostra sopra altre app\"", true) { openOverlay() }
+        popupBtn = Ui.button(c, "3. Xiaomi: consenti \"Finestre pop-up in background\"", false) { openXiaomiPopup() }
+        popupBtn.visibility = if (isXiaomi()) View.VISIBLE else View.GONE
         val appsButton = Ui.button(c, "Scegli le app da bloccare", false) {
             startActivity(Intent(c, AppPickerActivity::class.java))
         }
         appsBtn = appsButton
         setupBox.addView(usageBtn)
         setupBox.addView(overlayBtn)
+        setupBox.addView(popupBtn)
         setupBox.addView(appsButton)
         setupBox.addView(Ui.button(c, "Azzera tutto", false) { confirmReset() })
         root.addView(setupBox)
 
         root.addView(Ui.text(
             c,
-            "Blocco 30 min → +1 ananas · Pausa 5 min\n5 ananas = sblocco lungo da 30 min\nSe continui dopo il blocco: +1 ananas bonus ogni 20 min",
+            "Blocco 30 min → +1 ananas · Pausa 5 min\n5 ananas = sblocco lungo da 30 min\n" +
+                "Se continui dopo il blocco: +1 ananas bonus ogni 20 min (max ${Rules.MAX_BONUS}, poi «Riattiva bonus»)\n" +
+                "Se imbrogli (orologio spostato, permessi tolti) Ananas si ferma per 72 ore",
             14f, Ui.DIM
         ).apply {
             layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = Ui.dp(c, 20) }
@@ -129,7 +136,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         lastKey = ""
-        if (Engine.load(this).phase != Engine.IDLE) TimerService.start(this)
+        if (Engine.load(this).phase != Phase.IDLE) TimerService.start(this)
         handler.post(tick)
     }
 
@@ -139,21 +146,23 @@ class MainActivity : Activity() {
     }
 
     private fun refresh() {
-        val msgs = Engine.step(this)
-        if (msgs.isNotEmpty()) showBanner(msgs.last())
-        val s = Engine.load(this)
+        val s = Engine.step(this)
+        val (seq, msg) = Engine.lastMessage(this)
+        if (lastMsgSeq >= 0 && seq != lastMsgSeq && msg.isNotEmpty()) showBanner(msg)
+        lastMsgSeq = seq
         val now = System.currentTimeMillis()
+        val locked = Rules.isLocked(s, now)
 
-        clock.text = Engine.clock(s, now)
-        phase.text = Engine.label(s.phase)
-        phase.setTextColor(if (s.phase == Engine.PAUSED || s.phase == Engine.LONG) Ui.ACCENT else Ui.LEAF)
-        hint.text = if (s.phase == Engine.OVER)
-            "Prossima ananas bonus tra " + Engine.fmt(Engine.nextBonusIn(s, now))
-        else Engine.hint(s.phase)
+        clock.text = Rules.clock(s, now)
+        phase.text = Rules.label(s, now)
+        phase.setTextColor(
+            if (locked || s.phase == Phase.PAUSED || s.phase == Phase.LONG) Ui.ACCENT else Ui.LEAF
+        )
+        hint.text = Rules.hint(s, now)
 
-        val full = minOf(s.n, Engine.GOAL)
-        row.text = "🍍".repeat(full) + "○".repeat(Engine.GOAL - full) +
-                if (s.n > Engine.GOAL) "  +${s.n - Engine.GOAL}" else ""
+        val full = minOf(s.n, Rules.GOAL)
+        row.text = "🍍".repeat(full) + "○".repeat(Rules.GOAL - full) +
+                if (s.n > Rules.GOAL) "  +${s.n - Rules.GOAL}" else ""
         stats.text = "Oggi: ${s.tot} ananas · ${s.bon} bonus · ${s.big} sblocchi lunghi"
 
         usageBtn.visibility = if (Perms.hasUsage(this)) View.GONE else View.VISIBLE
@@ -161,18 +170,24 @@ class MainActivity : Activity() {
         val n = Engine.blockedApps(this).size
         appsBtn.text = if (n == 0) "Scegli le app da bloccare" else "App da bloccare: $n"
 
-        val key = s.phase + (s.n >= Engine.GOAL)
+        val key = "${s.phase}|${s.n >= Rules.GOAL}|${Rules.bonusCapped(s)}|$locked"
         if (key != lastKey) {
             lastKey = key
-            buildButtons(s)
+            buildButtons(s, locked)
         }
     }
 
-    private fun buildButtons(s: Engine.State) {
+    private fun redraw() {
+        lastKey = ""
+        refresh()
+    }
+
+    private fun buildButtons(s: State, locked: Boolean) {
         buttons.removeAllViews()
         val c = this
+        if (locked) return // durante il fermo di 72 ore non si può iniziare nulla
         when (s.phase) {
-            Engine.IDLE -> buttons.addView(Ui.button(c, "Inizia blocco (30 min)", true) {
+            Phase.IDLE -> buttons.addView(Ui.button(c, "Inizia blocco (30 min)", true) {
                 if (Engine.blockedApps(c).isEmpty()) {
                     showBanner("Prima scegli quali app bloccare")
                     return@button
@@ -181,34 +196,56 @@ class MainActivity : Activity() {
                     showBanner("Prima concedi i due permessi qui sotto (1 e 2)")
                     return@button
                 }
-                Engine.startBlock(c)
-                TimerService.start(c)
-                showBanner("Blocco iniziato: le app scelte sono bloccate")
-                lastKey = ""; refresh()
+                if (Engine.startBlock(c)) {
+                    TimerService.start(c)
+                    showBanner("Blocco iniziato: le app scelte sono bloccate")
+                }
+                redraw()
             })
-            Engine.BLOCKED -> buttons.addView(Ui.button(c, "Interrompi", false) {
-                AlertDialog.Builder(c)
-                    .setMessage("Se interrompi adesso, questa ananas non vale. Vuoi interrompere?")
-                    .setPositiveButton("Interrompi") { _, _ ->
-                        Engine.stop(c); showBanner("Blocco interrotto"); lastKey = ""; refresh()
-                    }
-                    .setNegativeButton("Continua", null)
-                    .show()
+            Phase.BLOCKED -> buttons.addView(Ui.button(c, "Interrompi", false) {
+                confirm("Se interrompi adesso, questa ananas non vale. Vuoi interrompere?", "Interrompi") {
+                    Engine.stop(c); showBanner("Blocco interrotto"); redraw()
+                }
             })
-            Engine.OVER -> {
-                val label = if (s.n >= Engine.GOAL) "Sblocco lungo (30 min)" else "Pausa (5 min)"
-                buttons.addView(Ui.button(c, label, true) {
+            Phase.OVER -> {
+                if (Rules.bonusCapped(s)) {
+                    buttons.addView(Ui.button(c, "Riattiva bonus (altri ${Rules.MAX_BONUS})", true) {
+                        if (Engine.reactivate(c)) showBanner("Bonus riattivati: +1 ananas ogni 20 minuti")
+                        redraw()
+                    })
+                }
+                val label = if (s.n >= Rules.GOAL) "Sblocco lungo (30 min)" else "Pausa (5 min)"
+                buttons.addView(Ui.button(c, label, !Rules.bonusCapped(s)) {
                     Engine.takeBreak(c)?.let { showBanner(it) }
                     TimerService.start(c)
-                    lastKey = ""; refresh()
+                    redraw()
                 })
+                buttons.addView(terminateButton())
             }
-            Engine.PAUSED, Engine.LONG -> buttons.addView(Ui.button(c, "Torna subito al blocco", false) {
-                Engine.startBlock(c)
-                TimerService.start(c)
-                lastKey = ""; refresh()
-            })
+            Phase.PAUSED, Phase.LONG -> {
+                buttons.addView(Ui.button(c, "Torna subito al blocco", false) {
+                    Engine.startBlock(c)
+                    TimerService.start(c)
+                    redraw()
+                })
+                buttons.addView(terminateButton())
+            }
         }
+    }
+
+    /** Chiude la sessione: le app restano libere finché non premi di nuovo Inizia. */
+    private fun terminateButton(): View = Ui.button(this, "Termina sessione", false) {
+        confirm("Terminare la sessione? Le ananas guadagnate restano.", "Termina") {
+            Engine.stop(this); showBanner("Sessione terminata: le app sono libere"); redraw()
+        }
+    }
+
+    private fun confirm(msg: String, yes: String, action: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setMessage(msg)
+            .setPositiveButton(yes) { _, _ -> action() }
+            .setNegativeButton("Annulla", null)
+            .show()
     }
 
     private fun showBanner(msg: String) {
@@ -249,13 +286,41 @@ class MainActivity : Activity() {
     }
 
     private fun confirmReset() {
-        if (Engine.isBlocking(Engine.load(this))) {
+        if (Rules.isBlocking(Engine.load(this), System.currentTimeMillis())) {
             showBanner("Durante il blocco non puoi azzerare")
             return
         }
+        confirm("Azzerare ananas e statistiche?", "Azzera") { Engine.reset(this); redraw() }
+    }
+
+    private fun isXiaomi(): Boolean =
+        Build.MANUFACTURER.lowercase() in setOf("xiaomi", "redmi", "poco")
+
+    /** Su Xiaomi serve un permesso in più per mostrare la schermata "App bloccata". */
+    private fun openXiaomiPopup() {
         AlertDialog.Builder(this)
-            .setMessage("Azzerare ananas e statistiche?")
-            .setPositiveButton("Azzera") { _, _ -> Engine.reset(this); lastKey = ""; refresh() }
+            .setTitle("Finestre pop-up in background")
+            .setMessage(
+                "Sui telefoni Xiaomi, Redmi e POCO serve anche questo permesso, altrimenti la schermata " +
+                    "\"App bloccata\" non compare.\n\nNella schermata che si apre attiva " +
+                    "\"Mostra finestre pop-up durante l'esecuzione in background\", poi torna qui."
+            )
+            .setPositiveButton("Apri impostazioni") { _, _ ->
+                try {
+                    startActivity(
+                        Intent("miui.intent.action.APP_PERM_EDITOR")
+                            .setClassName(
+                                "com.miui.securitycenter",
+                                "com.miui.permcenter.permissions.PermissionsEditorActivity"
+                            )
+                            .putExtra("extra_pkgname", packageName)
+                    )
+                } catch (e: Exception) {
+                    startActivity(
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))
+                    )
+                }
+            }
             .setNegativeButton("Annulla", null)
             .show()
     }
