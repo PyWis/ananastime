@@ -2,10 +2,12 @@ package it.ananas.timer
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.window.OnBackInvokedDispatcher
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -55,6 +57,13 @@ class BlockedActivity : Activity() {
             }
         })
         setContentView(root)
+
+        // Il tasto Indietro porta alla Home (non all'app bloccata che sta sotto)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_DEFAULT
+            ) { goHome() }
+        }
     }
 
     override fun onResume() {
@@ -70,15 +79,15 @@ class BlockedActivity : Activity() {
     private fun refresh() {
         val s = Engine.load(this)
         val now = System.currentTimeMillis()
-        if (!Engine.isBlocking(s, now)) {
+        if (!Rules.isBlocking(s, now)) {
             title.text = "App sbloccata"
             info.text = "Ora puoi usarla"
             return
         }
         title.text = "App bloccata"
         info.text = when (s.phase) {
-            Engine.BLOCKED -> "Mancano " + Engine.fmt(s.end - now) + " alla prossima ananas"
-            Engine.OVER -> "Sei in tempo extra: apri Ananas e premi Pausa per sbloccare"
+            Phase.BLOCKED -> "Mancano " + Rules.fmt(s.end - now) + " alla prossima ananas"
+            Phase.OVER -> "Sei in tempo extra: apri Ananas e premi Pausa per sbloccare"
             else -> "Pausa finita: sei di nuovo in blocco"
         }
     }
@@ -91,6 +100,7 @@ class BlockedActivity : Activity() {
         finish()
     }
 
+    /** Solo per Android 12 e precedenti; dal 13 si usa il callback registrato in onCreate. */
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         goHome()

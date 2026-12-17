@@ -1,196 +1,154 @@
 package it.ananas.timer
 
 import android.content.Context
+import android.content.SharedPreferences
+import android.os.SystemClock
+import android.provider.Settings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
 /**
- * Regole del sistema Ananas:
- *  - Blocco 30 min (app bloccate) -> +1 ananas
- *  - Pausa 5 min (app sbloccate)
- *  - Con 5 ananas la pausa diventa uno sblocco lungo da 30 min (si spendono 5 ananas)
- *  - Se finito il blocco non fai pausa e continui, ogni 20 min prendi 1 ananas bonus
- *    (le bonus contano anche per arrivare a 5)
+ * Collega le regole ([Rules]) al telefono: legge e salva lo stato nelle preferenze,
+ * legge gli orologi e i permessi, e mette in coda i messaggi da notificare.
  */
 object Engine {
-    const val MIN = 60_000L
-    const val BLOCK = 30 * MIN
-    const val PAUSE = 5 * MIN
-    const val BIG = 30 * MIN
-    const val BONUS = 20 * MIN
-    const val GOAL = 5
+    /** Un avviso più vecchio di così non viene più notificato (era per un momento passato). */
+    private const val ALERT_MAX_AGE = 2 * Rules.MIN
 
-    const val IDLE = "idle"
-    const val BLOCKED = "block"
-    const val OVER = "over"
-    const val PAUSED = "pause"
-    const val LONG = "big"
+    private fun prefs(c: Context): SharedPreferences =
+        c.getSharedPreferences("ananas", Context.MODE_PRIVATE)
 
-    class State(
-        var phase: String = IDLE,
-        var t0: Long = 0,
-        var end: Long = 0,
-        var n: Int = 0,
-        var tot: Int = 0,
-        var bon: Int = 0,
-        var big: Int = 0,
-        var paid: Int = 0,
-        var day: String = ""
+    fun now(c: Context): Clock = Clock(
+        System.currentTimeMillis(),
+        SystemClock.elapsedRealtime(),
+        try {
+            Settings.Global.getInt(c.contentResolver, Settings.Global.BOOT_COUNT)
+        } catch (_: Exception) {
+            -1
+        }
     )
 
-    private fun prefs(c: Context) = c.getSharedPreferences("ananas", Context.MODE_PRIVATE)
+    private fun dayKey(now: Long) = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
 
     fun load(c: Context): State {
         val p = prefs(c)
         return State(
-            p.getString("phase", IDLE) ?: IDLE,
-            p.getLong("t0", 0), p.getLong("end", 0),
-            p.getInt("n", 0), p.getInt("tot", 0), p.getInt("bon", 0),
-            p.getInt("big", 0), p.getInt("paid", 0),
-            p.getString("day", "") ?: ""
+            phase = Phase.of(p.getString("phase", null)),
+            t0 = p.getLong("t0", 0), end = p.getLong("end", 0),
+            b0 = p.getLong("b0", p.getLong("t0", 0)), paid = p.getInt("paid", 0),
+            n = p.getInt("n", 0), tot = p.getInt("tot", 0), bon = p.getInt("bon", 0),
+            big = p.getInt("big", 0), day = p.getString("day", "") ?: "",
+            lockUntil = p.getLong("lockUntil", 0), lockWhy = p.getString("lockWhy", "") ?: "",
+            refWall = p.getLong("refWall", 0), refElapsed = p.getLong("refElapsed", 0),
+            refBoot = p.getInt("refBoot", -1),
         )
     }
 
-    private fun save(c: Context, s: State) {
-        prefs(c).edit()
-            .putString("phase", s.phase).putLong("t0", s.t0).putLong("end", s.end)
+    /** Salva solo se qualcosa è cambiato. [sync] = scrittura immediata (azioni dell'utente). */
+    private fun save(c: Context, before: State, s: State, sync: Boolean = false) {
+        if (s == before) return
+        val e = prefs(c).edit()
+            .putString("phase", s.phase.key).putLong("t0", s.t0).putLong("end", s.end)
+            .putLong("b0", s.b0).putInt("paid", s.paid)
             .putInt("n", s.n).putInt("tot", s.tot).putInt("bon", s.bon)
-            .putInt("big", s.big).putInt("paid", s.paid).putString("day", s.day)
-            .commit()
+            .putInt("big", s.big).putString("day", s.day)
+            .putLong("lockUntil", s.lockUntil).putString("lockWhy", s.lockWhy)
+            .putLong("refWall", s.refWall).putLong("refElapsed", s.refElapsed)
+            .putInt("refBoot", s.refBoot)
+        if (sync) e.commit() else e.apply()
     }
+
+    // ---- Messaggi ----
+    // Ogni messaggio va in una coda che legge solo il servizio (notifica con suono/vibrazione)
+    // e diventa anche "l'ultimo messaggio", che la schermata principale mostra come banner.
+
+    private fun post(c: Context, msgs: List<String>, now: Long) {
+        if (msgs.isEmpty()) return
+        val p = prefs(c)
+        val queue = p.getString("pending", "").orEmpty()
+        p.edit()
+            .putString("pending", (listOf(queue).filter { it.isNotEmpty() } + msgs).joinToString("\n"))
+            .putLong("pendingAt", now)
+            .putString("lastMsg", msgs.last())
+            .putInt("msgSeq", p.getInt("msgSeq", 0) + 1)
+            .apply()
+    }
+
+    /** Toglie dalla coda gli avvisi da notificare. */
+    @Synchronized
+    fun drainAlerts(c: Context): List<String> {
+        val p = prefs(c)
+        val queue = p.getString("pending", "").orEmpty()
+        if (queue.isEmpty()) return emptyList()
+        val fresh = System.currentTimeMillis() - p.getLong("pendingAt", 0) < ALERT_MAX_AGE
+        p.edit().remove("pending").apply()
+        return if (fresh) queue.split("\n") else emptyList()
+    }
+
+    /** Numero progressivo e testo dell'ultimo messaggio. */
+    fun lastMessage(c: Context): Pair<Int, String> {
+        val p = prefs(c)
+        return p.getInt("msgSeq", 0) to p.getString("lastMsg", "").orEmpty()
+    }
+
+    // ---- App da bloccare ----
 
     fun blockedApps(c: Context): Set<String> =
-        HashSet(prefs(c).getStringSet("apps", emptySet()) ?: emptySet())
+        (prefs(c).getStringSet("apps", emptySet()) ?: emptySet()) - Protected.packages(c)
 
     fun setBlockedApps(c: Context, apps: Set<String>) {
-        prefs(c).edit().putStringSet("apps", HashSet(apps)).commit()
+        prefs(c).edit().putStringSet("apps", HashSet(apps - Protected.packages(c))).apply()
     }
 
-    private fun dayKey(now: Long) = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+    // ---- Azioni ----
 
-    private fun award(s: State, k: Int, bonus: Boolean) {
-        s.n += k; s.tot += k
-        if (bonus) s.bon += k
-    }
-
-    /** Le app sono bloccate adesso? Calcolato solo dagli orari, quindi è sempre giusto. */
-    fun isBlocking(s: State, now: Long = System.currentTimeMillis()): Boolean = when (s.phase) {
-        BLOCKED, OVER -> true
-        PAUSED, LONG -> now >= s.end
-        else -> false
-    }
-
-    /**
-     * Fa avanzare lo stato fino ad adesso (anche se l'app è rimasta chiusa)
-     * e restituisce i messaggi da mostrare all'utente.
-     */
+    /** Fa avanzare lo stato fino ad adesso e lo restituisce. */
     @Synchronized
-    fun step(c: Context, now: Long = System.currentTimeMillis()): List<String> {
+    fun step(c: Context): State {
+        val ck = now(c)
         val s = load(c)
-        val msgs = mutableListOf<String>()
-        val today = dayKey(now)
-        if (s.day != today) { s.tot = 0; s.bon = 0; s.big = 0; s.day = today }
-
-        var guard = 0
-        while (guard++ < 50) {
-            if (s.phase == BLOCKED && now >= s.end) {
-                award(s, 1, false)
-                s.phase = OVER; s.t0 = s.end; s.end = 0; s.paid = 0
-                msgs += if (s.n >= GOAL) "Hai $GOAL ananas! Prendi lo sblocco lungo o continua per i bonus"
-                else "+1 ananas! Fai la pausa da 5 minuti o continua per i bonus"
-                continue
-            }
-            if ((s.phase == PAUSED || s.phase == LONG) && now >= s.end) {
-                val e = s.end
-                s.phase = BLOCKED; s.t0 = e; s.end = e + BLOCK; s.paid = 0
-                msgs += "Pausa finita: le app sono di nuovo bloccate"
-                continue
-            }
-            break
-        }
-        if (s.phase == OVER) {
-            val k = ((now - s.t0) / BONUS).toInt()
-            if (k > s.paid) {
-                award(s, k - s.paid, true); s.paid = k
-                msgs += "Ananas bonus! Hai continuato altri 20 minuti"
-            }
-        }
-        save(c, s)
-        return msgs
+        val permsOk = s.phase == Phase.IDLE || Perms.ready(c)
+        val r = Rules.advance(s, ck, dayKey(ck.wall), permsOk)
+        save(c, s, r.state, sync = r.state.lockUntil != s.lockUntil)
+        post(c, r.msgs, ck.wall)
+        return r.state
     }
 
     @Synchronized
-    fun startBlock(c: Context, now: Long = System.currentTimeMillis()) {
-        val s = load(c)
-        if (s.day.isEmpty()) s.day = dayKey(now)
-        s.phase = BLOCKED; s.t0 = now; s.end = now + BLOCK; s.paid = 0
-        save(c, s)
+    fun startBlock(c: Context): Boolean {
+        val s = step(c)
+        val ck = now(c)
+        val next = Rules.startBlock(s, ck, dayKey(ck.wall)) ?: return false
+        save(c, s, next, sync = true)
+        return true
     }
 
     @Synchronized
-    fun takeBreak(c: Context, now: Long = System.currentTimeMillis()): String? {
-        step(c, now)
-        val s = load(c)
-        if (s.phase != OVER) return null
-        val msg: String
-        if (s.n >= GOAL) {
-            s.n -= GOAL; s.big++
-            s.phase = LONG; s.end = now + BIG
-            msg = "Sblocco lungo: 30 minuti liberi!"
-        } else {
-            s.phase = PAUSED; s.end = now + PAUSE
-            msg = "Pausa: app sbloccate per 5 minuti"
-        }
-        s.t0 = now; s.paid = 0
-        save(c, s)
-        return msg
+    fun takeBreak(c: Context): String? {
+        val s = step(c)
+        val r = Rules.takeBreak(s, System.currentTimeMillis()) ?: return null
+        save(c, s, r.state, sync = true)
+        return r.msgs.firstOrNull()
+    }
+
+    @Synchronized
+    fun reactivate(c: Context): Boolean {
+        val s = step(c)
+        val next = Rules.reactivate(s, System.currentTimeMillis()) ?: return false
+        save(c, s, next, sync = true)
+        return true
     }
 
     @Synchronized
     fun stop(c: Context) {
         val s = load(c)
-        s.phase = IDLE; s.t0 = 0; s.end = 0; s.paid = 0
-        save(c, s)
+        save(c, s, Rules.stop(s), sync = true)
     }
 
     @Synchronized
     fun reset(c: Context) {
-        save(c, State(day = dayKey(System.currentTimeMillis())))
-    }
-
-    fun label(phase: String) = when (phase) {
-        BLOCKED -> "Blocco"
-        OVER -> "Tempo extra"
-        PAUSED -> "Pausa"
-        LONG -> "Sblocco lungo"
-        else -> "Pronto"
-    }
-
-    fun hint(phase: String) = when (phase) {
-        BLOCKED -> "App bloccate: resta concentrato"
-        OVER -> "App ancora bloccate: +1 ananas ogni 20 minuti"
-        PAUSED -> "App sbloccate per 5 minuti"
-        LONG -> "30 minuti liberi, te li sei guadagnati"
-        else -> "Premi Inizia per bloccare le app per 30 minuti"
-    }
-
-    /** Testo grande del timer. */
-    fun clock(s: State, now: Long = System.currentTimeMillis()): String = when (s.phase) {
-        IDLE -> fmt(BLOCK)
-        OVER -> "+" + fmt(now - s.t0)
-        else -> fmt(s.end - now)
-    }
-
-    fun nextBonusIn(s: State, now: Long = System.currentTimeMillis()): Long =
-        BONUS - ((now - s.t0) % BONUS)
-
-    fun fmt(ms: Long): String {
-        val sec = (maxOf(0L, ms) + 999) / 1000
-        val h = sec / 3600
-        val m = (sec % 3600) / 60
-        val ss = sec % 60
-        return if (h > 0) String.format(Locale.US, "%d:%02d:%02d", h, m, ss)
-        else String.format(Locale.US, "%02d:%02d", m, ss)
+        val s = load(c)
+        save(c, s, Rules.reset(s, dayKey(System.currentTimeMillis())), sync = true)
     }
 }

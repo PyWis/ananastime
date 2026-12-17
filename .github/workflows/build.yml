@@ -18,8 +18,9 @@ jobs:
           distribution: temurin
           java-version: "17"
       - uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: "8.7"
+
+      - name: Controlla le regole (test)
+        run: ./gradlew testReleaseUnitTest --no-daemon
 
       - name: Prepara la chiave di firma (se presente)
         env:
@@ -35,8 +36,9 @@ jobs:
       - name: Compila
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          gradle assembleRelease --no-daemon
+          ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk Ananas.apk
 
       - uses: actions/upload-artifact@v4
