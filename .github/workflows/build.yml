@@ -41,13 +41,17 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          ./gradlew assembleRelease --no-daemon
+          ./gradlew assembleRelease bundleRelease --no-daemon
           cp app/build/outputs/apk/release/app-release.apk Ananas.apk
+          # Ananas.aab è il file da caricare sul Play Store
+          cp app/build/outputs/bundle/release/app-release.aab Ananas.aab
 
       - uses: actions/upload-artifact@v4
         with:
-          name: Ananas-apk
-          path: Ananas.apk
+          name: Ananas
+          path: |
+            Ananas.apk
+            Ananas.aab
 
       - name: Pubblica la versione
         if: github.event_name != 'pull_request'
@@ -56,7 +60,10 @@ jobs:
           tag_name: v1.${{ github.run_number }}
           name: Ananas 1.${{ github.run_number }}
           make_latest: true
-          files: Ananas.apk
+          files: |
+            Ananas.apk
+            Ananas.aab
           body: |
             Scarica **Ananas.apk** qui sotto, aprilo sul telefono Android e installalo.
+            (**Ananas.aab** serve solo per caricare l'app sul Play Store.)
             Link sempre aggiornato: https://github.com/${{ github.repository }}/releases/latest/download/Ananas.apk

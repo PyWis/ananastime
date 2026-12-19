@@ -1,5 +1,6 @@
 package it.ananas.timer
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.os.Build
@@ -27,7 +28,6 @@ class BlockedActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Ui.INK
         val c = this
         val pad = Ui.dp(c, 28)
         val root = LinearLayout(c).apply {
@@ -57,6 +57,7 @@ class BlockedActivity : Activity() {
             }
         })
         setContentView(root)
+        Ui.systemBars(this, root, Ui.INK, lightBg = false)
 
         // Il tasto Indietro porta alla Home (non all'app bloccata che sta sotto)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -101,6 +102,7 @@ class BlockedActivity : Activity() {
     }
 
     /** Solo per Android 12 e precedenti; dal 13 si usa il callback registrato in onCreate. */
+    @SuppressLint("GestureBackNavigation")
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         goHome()

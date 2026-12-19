@@ -14,7 +14,6 @@ class AppPickerActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Ui.YELLOW
 
         if (Rules.isBlocking(Engine.load(this), System.currentTimeMillis())) {
             Toast.makeText(this, "Durante il blocco non puoi cambiare la lista", Toast.LENGTH_LONG).show()
@@ -77,5 +76,6 @@ class AppPickerActivity : Activity() {
         root.addView(scroll)
         root.addView(Ui.button(c, "Fatto", true) { finish() })
         setContentView(root)
+        Ui.systemBars(this, root, Ui.YELLOW, lightBg = true)
     }
 }
