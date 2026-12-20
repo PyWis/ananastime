@@ -1,6 +1,11 @@
 package it.ananas.timer
 
+import android.app.Activity
 import android.content.Context
+import android.os.Build
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowInsetsController
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -53,5 +58,39 @@ object Ui {
     fun card(c: Context): GradientDrawable = GradientDrawable().apply {
         cornerRadius = dp(c, 20).toFloat()
         setColor(CARD)
+    }
+
+    /**
+     * Barre di sistema. Da Android 15 le app occupano tutto lo schermo: il contenuto
+     * si sposta sotto la barra di stato e sopra la barra di navigazione aggiungendo
+     * spazio a [root]. Prima di Android 15 si colora la barra di stato con [color].
+     * [lightBg] = sfondo chiaro, quindi icone di sistema scure.
+     * Va chiamata dopo setContentView.
+     */
+    fun systemBars(a: Activity, root: View, color: Int, lightBg: Boolean) {
+        if (Build.VERSION.SDK_INT >= 35) {
+            val l = root.paddingLeft
+            val t = root.paddingTop
+            val r = root.paddingRight
+            val b = root.paddingBottom
+            root.setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                v.setPadding(l + bars.left, t + bars.top, r + bars.right, b + bars.bottom)
+                insets
+            }
+            root.requestApplyInsets()
+        } else {
+            @Suppress("DEPRECATION")
+            a.window.statusBarColor = color
+        }
+        if (Build.VERSION.SDK_INT >= 30) {
+            val mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+                if (Build.VERSION.SDK_INT >= 35) WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS else 0
+            a.window.insetsController?.setSystemBarsAppearance(if (lightBg) mask else 0, mask)
+        } else {
+            @Suppress("DEPRECATION")
+            a.window.decorView.systemUiVisibility =
+                if (lightBg) View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR else 0
+        }
     }
 }

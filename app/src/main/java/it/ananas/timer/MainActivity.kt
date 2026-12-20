@@ -44,7 +44,6 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        window.statusBarColor = Ui.YELLOW
         val c = this
         val pad = Ui.dp(c, 20)
 
@@ -122,9 +121,11 @@ class MainActivity : Activity() {
 
         val scroll = ScrollView(c).apply {
             setBackgroundColor(Ui.YELLOW)
+            clipToPadding = false // il contenuto scorre anche sotto le barre di sistema
             addView(root, ViewGroup.LayoutParams(-1, -2))
         }
         setContentView(scroll)
+        Ui.systemBars(this, scroll, Ui.YELLOW, lightBg = true)
 
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED

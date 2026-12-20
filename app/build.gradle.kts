@@ -14,12 +14,12 @@ val signingKeyPassword = System.getenv("KEY_PASSWORD")?.takeIf { it.isNotEmpty()
 
 android {
     namespace = "it.ananas.timer"
-    compileSdk = 34
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "it.ananas.timer"
         minSdk = 26
-        targetSdk = 34
+        targetSdk = 36
         versionCode = buildNumber
         versionName = "1.$buildNumber"
     }
@@ -51,8 +51,11 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "17"
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 }
 

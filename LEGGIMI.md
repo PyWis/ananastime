@@ -33,6 +33,8 @@ Ogni modifica caricata su `main` viene compilata da GitHub Actions e pubblicata 
 
 - Compilare e provare in locale (serve l'Android SDK, indicato in `local.properties` con `sdk.dir=...`):
   `./gradlew testReleaseUnitTest assembleRelease`
+- Ogni versione pubblicata contiene anche **Ananas.aab**, il file da caricare sul Play Store
+  (firmato con la stessa chiave, che vale come "chiave di caricamento").
 - Le regole stanno in `Rules.kt` (senza dipendenze da Android) e sono provate in `RulesTest.kt`.
 - Firma: segreti `KEYSTORE_B64`, `KEYSTORE_PASSWORD` e, se la password della chiave è diversa,
   `KEY_PASSWORD`. L'alias della chiave è `ananas`.
